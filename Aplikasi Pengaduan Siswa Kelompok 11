@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aplikasi Pengaduan Siswa</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f2f5;
+        }
+        .card {
+            background-color: white;
+            border-radius: 0.75rem;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+            transition: all 0.3s ease-in-out;
+        }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.625rem 1.25rem;
+            border-radius: 0.5rem;
+            font-weight: 600;
+            transition: all 0.2s ease-in-out;
+            cursor: pointer;
+        }
+        .btn-primary {
+            background-color: #4f46e5;
+            color: white;
+        }
+        .btn-primary:hover {
+            background-color: #4338ca;
+        }
+        .input-field {
+            width: 100%;
+            padding: 0.75rem;
+            border: 1px solid #d1d5db;
+            border-radius: 0.5rem;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .input-field:focus {
+            outline: none;
+            border-color: #4f46e5;
+            box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.3);
+        }
+        /* Custom scrollbar for chat/response area */
+        .response-container::-webkit-scrollbar {
+            width: 6px;
+        }
+        .response-container::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        .response-container::-webkit-scrollbar-thumb {
+            background: #a8a29e;
+            border-radius: 6px;
+        }
+        .response-container::-webkit-scrollbar-thumb:hover {
+            background: #78716c;
+        }
+    </style>
+</head>
+<body class="antialiased text-gray-800">
+
+    <div id="app-container" class="max-w-4xl mx-auto p-4 sm:p-6 lg:p-8">
+        
+        <!-- App Header -->
+        <header class="text-center mb-8">
+            <h1 class="text-3xl sm:text-4xl font-bold text-gray-900">Portal Pengaduan Siswa</h1>
+            <p class="text-gray-600 mt-2">Salurkan aspirasi dan keluhan Anda demi sekolah yang lebih baik.</p>
+        </header>
+
+        <!-- Navigation / View Switcher -->
+        <nav class="card p-2 mb-6 flex flex-col sm:flex-row justify-center space-y-2 sm:space-y-0 sm:space-x-2">
+            <button id="nav-home" class="btn bg-indigo-100 text-indigo-700 w-full sm:w-auto">Halaman Utama</button>
+            <button id="nav-form" class="btn bg-gray-100 text-gray-600 hover:bg-gray-200 w-full sm:w-auto">Buat Laporan</button>
+            <button id="nav-status" class="btn bg-gray-100 text-gray-600 hover:bg-gray-200 w-full sm:w-auto">Cek Status Laporan</button>
+            <button id="nav-admin" class="btn bg-gray-100 text-gray-600 hover:bg-gray-200 w-full sm:w-auto">Admin Sekolah</button>
+        </nav>
+
+        <!-- Dynamic Content Area -->
+        <main id="app-content">
+            <!-- Improvement: Added a loading indicator for better user experience -->
+            <div id="loading-indicator" class="card text-center p-12">
+                <p class="text-gray-500 text-lg">Memuat aplikasi...</p>
+            </div>
+        </main>
+
+        <!-- Footer -->
+        <footer class="text-center mt-12 text-gray-500 text-sm">
+            <p>&copy; 2025 Portal Pengaduan Siswa. Dibuat untuk transparansi dan perbaikan.</p>
+        </footer>
+    </div>
+    
+    <!-- Firebase SDKs -->
+    <script type="module">
+        // Import necessary Firebase functions
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, doc, updateDoc, arrayUnion, serverTimestamp, query, where, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- FIREBASE CONFIGURATION ---
+        // These global variables are provided by the environment.
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth;
+        let currentUser = null;
+        let allReports = [];
+        let unsubscribeReports = null;
+
+        // --- INITIALIZATION ---
+        function initializeFirebase() {
+            if (Object.keys(firebaseConfig).length > 0) {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                handleAuthentication();
+            } else {
+                console.error("Firebase config not found!");
+                renderError("Konfigurasi Firebase tidak ditemukan. Aplikasi tidak dapat berjalan.");
+            }
+        }
+
+        async function handleAuthentication() {
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    currentUser = user;
+                    console.log("User authenticated:", currentUser.uid);
+                    listenToReports(); // Listen to data once authenticated
+                } else {
+                    // User is signed out
+                    currentUser = null;
+                }
+            });
+
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error)
+                {
+                console.error("Authentication failed:", error);
+                renderError("Gagal melakukan otentikasi. Silakan coba muat ulang halaman.");
+            }
+        }
+        
+        // --- DATA HANDLING ---
+        function listenToReports() {
+            if (unsubscribeReports) unsubscribeReports(); // Unsubscribe from previous listener to prevent memory leaks
+            
+            const reportsRef = collection(db, `/artifacts/${appId}/public/data/reports`);
+            unsubscribeReports = onSnapshot(reportsRef, (snapshot) => {
+                allReports = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                // Sort by timestamp, newest first
+                allReports.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+                render(); // Re-render the current view with new data
+            }, (error) => {
+                console.error("Error listening to reports:", error);
+                renderError("Gagal memuat data laporan.");
+            });
+        }
+
+        async function submitReport(e) {
+            e.preventDefault();
+            const form = e.target;
+            const submitButton = form.querySelector('button[type="submit"]');
+            submitButton.disabled = true;
+            submitButton.innerHTML = 'Mengirim...';
+
+            const isAnonymous = form.isAnonymous.checked;
+            const reportData = {
+                name: isAnonymous ? 'Anonim' : form.name.value,
+                studentClass: isAnonymous ? '' : form.studentClass.value,
+                reportText: form.reportText.value,
+                isAnonymous: isAnonymous,
+                status: 'Terkirim',
+                reportCode: generateReportCode(),
+                userId: currentUser.uid,
+                createdAt: serverTimestamp(),
+                responses: []
+            };
+
+            try {
+                const reportsRef = collection(db, `/artifacts/${appId}/public/data/reports`);
+                const docRef = await addDoc(reportsRef, reportData);
+                showSuccessMessage(`Laporan berhasil dikirim! Kode laporan Anda: <strong>${reportData.reportCode}</strong>. Harap simpan kode ini.`);
+                form.reset();
+                navigate('status');
+            } catch (error) {
+                console.error("Error adding document: ", error);
+                showErrorMessage("Gagal mengirim laporan. Silakan coba lagi.");
+            } finally {
+                submitButton.disabled = false;
+                submitButton.innerHTML = 'Kirim Laporan';
+            }
+        }
+
+        async function submitResponse(e) {
+            e.preventDefault();
+            const form = e.target;
+            const reportId = form.dataset.reportid;
+            const responseText = form.responseText.value;
+
+            if (!responseText.trim() || !reportId) return;
+
+            const submitButton = form.querySelector('button[type="submit"]');
+            submitButton.disabled = true;
+            submitButton.textContent = 'Mengirim...';
+
+            try {
+                const reportRef = doc(db, `/artifacts/${appId}/public/data/reports`, reportId);
+                const newResponse = {
+                    text: responseText,
+                    sender: 'Pihak Sekolah',
+                    timestamp: new Date()
+                };
+                
+                await updateDoc(reportRef, {
+                    responses: arrayUnion(newResponse),
+                    status: 'Ditanggapi' 
+                });
+                form.reset();
+            } catch (error) {
+                console.error("Error submitting response:", error);
+                showErrorMessage("Gagal mengirim balasan.");
+            } finally {
+                submitButton.disabled = false;
+                submitButton.textContent = 'Kirim Balasan';
+            }
+        }
+        
+        async function updateReportStatus(reportId, newStatus) {
+            try {
+                const reportRef = doc(db, `/artifacts/${appId}/public/data/reports`, reportId);
+                await updateDoc(reportRef, { status: newStatus });
+                showSuccessMessage(`Status laporan berhasil diubah menjadi "${newStatus}".`);
+            } catch(error) {
+                console.error("Error updating status:", error);
+                showErrorMessage("Gagal memperbarui status laporan.");
+            }
+        }
+
+        // --- STATE & ROUTING ---
+        const state = {
+            currentView: 'home',
+            selectedReportId: null,
+            isAdminAuthenticated: false
+        };
+
+        function navigate(view) {
+            // Protect admin route
+            if (view === 'admin' && !state.isAdminAuthenticated) {
+                state.currentView = 'admin-login';
+            } else {
+                state.currentView = view;
+            }
+            state.selectedReportId = null; // Reset selected report on view change
+            render();
+        }
+
+        // --- UI RENDERING ---
+        const appContent = document.getElementById('app-content');
+
+        function render() {
+            // Render content based on the current state
+            if (!currentUser && state.currentView !== 'error') {
+                // If firebase is not ready, keep showing loader
+                appContent.innerHTML = `<div id="loading-indicator" class="card text-center p-12"><p class="text-gray-500 text-lg">Menyambungkan...</p></div>`;
+                return;
+            }
+
+            appContent.innerHTML = ''; // Clear content for re-render
+            updateNav();
+
+            switch (state.currentView) {
+                case 'home':
+                    appContent.innerHTML = renderHomePage();
+                    break;
+                case 'form':
+                    appContent.innerHTML = renderFormPage();
+                    break;
+                case 'status':
+                    appContent.innerHTML = renderStatusPage();
+                    break;
+                case 'admin-login':
+                    appContent.innerHTML = renderAdminLoginPage();
+                    break;
+                case 'admin':
+                    appContent.innerHTML = renderAdminPage();
+                    break;
+                case 'error':
+                    // Error message is set by renderError function, do nothing here.
+                    break;
+                default:
+                    appContent.innerHTML = renderHomePage(); // Fallback to home
+            }
+            addEventListeners();
+        }
+
+        function updateNav() {
+            document.querySelectorAll('nav button').forEach(button => {
+                const navId = button.id.split('-')[1];
+                if (navId === state.currentView || (state.currentView === 'admin-login' && navId === 'admin')) {
+                    button.className = 'btn bg-indigo-100 text-indigo-700 w-full sm:w-auto';
+                } else {
+                    button.className = 'btn bg-gray-100 text-gray-600 hover:bg-gray-200 w-full sm:w-auto';
+                }
+            });
+        }
+        
+        function getStatusBadge(status) {
+            const baseClasses = "text-xs font-medium me-2 px-2.5 py-0.5 rounded-full";
+            switch (status) {
+                case 'Terkirim': return `<span class="bg-blue-100 text-blue-800 ${baseClasses}">${status}</span>`;
+                case 'Diproses': return `<span class="bg-yellow-100 text-yellow-800 ${baseClasses}">${status}</span>`;
+                case 'Ditanggapi': return `<span class="bg-green-100 text-green-800 ${baseClasses}">${status}</span>`;
+                case 'Selesai': return `<span class="bg-gray-200 text-gray-800 ${baseClasses}">${status}</span>`;
+                default: return `<span class="bg-gray-100 text-gray-800 ${baseClasses}">${status}</span>`;
+            }
+        }
+        
+        /**
+         * Improvement: Made this function more robust.
+         * It now handles both Firestore Timestamp objects and standard JS Date objects.
+         */
+        function formatTimestamp(timestamp) {
+            if (!timestamp) return 'Tanggal tidak tersedia';
+            // Handles both Firestore Timestamps (e.g., {seconds: 123...}) and JS Date objects
+            const date = timestamp.seconds ? new Date(timestamp.seconds * 1000) : new Date(timestamp);
+            if (isNaN(date.getTime())) {
+                return 'Tanggal tidak valid';
+            }
+            return date.toLocaleString('id-ID', {
+                dateStyle: 'long',
+                timeStyle: 'short'
+            });
+        }
+
+
+        // --- PAGE TEMPLATES ---
+
+        function renderAdminLoginPage() {
+            return `
+                <div class="card p-6 sm:p-8 max-w-md mx-auto animate-fade-in">
+                    <h2 class="text-2xl font-bold mb-4 text-center">Login Admin Sekolah</h2>
+                    <p class="text-gray-600 mb-6 text-center">Masukkan kata sandi untuk mengakses dasbor admin.</p>
+                    <form id="admin-login-form">
+                        <div class="space-y-4">
+                            <div>
+                                <label for="admin-password" class="block text-sm font-medium text-gray-700 mb-1">Kata Sandi</label>
+                                <input type="password" id="admin-password" name="admin-password" class="input-field" required>
+                            </div>
+                        </div>
+                        <div class="mt-6">
+                            <button type="submit" class="btn btn-primary w-full">Login</button>
+                        </div>
+                    </form>
+                </div>
+            `;
+        }
+
+        function renderHomePage() {
+            return `
+                <div class="card p-6 sm:p-8">
+                    <h2 class="text-2xl font-bold mb-4">Selamat Datang di Portal Pengaduan Siswa</h2>
+                    <p class="text-gray-600 mb-6">
+                        Wadah resmi bagi seluruh siswa untuk menyampaikan keluhan, masukan, atau aspirasi terkait lingkungan sekolah. Setiap laporan akan kami terima dan tindak lanjuti secara profesional.
+                    </p>
+                    <div class="grid md:grid-cols-2 gap-6">
+                        <div class="bg-indigo-50 p-6 rounded-lg border border-indigo-200">
+                            <h3 class="font-semibold text-lg text-indigo-800 mb-2">Cara Penggunaan (Siswa)</h3>
+                            <ol class="list-decimal list-inside space-y-2 text-gray-700">
+                                <li>Klik <strong>"Buat Laporan"</strong> untuk memulai.</li>
+                                <li>Isi formulir, Anda bisa memilih untuk mengirim sebagai <strong>anonim</strong>.</li>
+                                <li>Setelah mengirim, simpan <strong>Kode Laporan</strong> yang Anda dapatkan.</li>
+                                <li>Gunakan kode tersebut di halaman <strong>"Cek Status Laporan"</strong> untuk melihat progres.</li>
+                            </ol>
+                        </div>
+                        <div class="bg-green-50 p-6 rounded-lg border border-green-200">
+                            <h3 class="font-semibold text-lg text-green-800 mb-2">Alur Tindak Lanjut (Sekolah)</h3>
+                            <ol class="list-decimal list-inside space-y-2 text-gray-700">
+                                <li>Sekolah memantau laporan yang masuk melalui Halaman <strong>Admin</strong>.</li>
+                                <li>Laporan diverifikasi dan statusnya diubah menjadi <strong>"Diproses"</strong>.</li>
+                                <li>Sekolah akan memberikan balasan atau tindak lanjut melalui aplikasi.</li>
+                                <li>Status laporan diubah menjadi <strong>"Selesai"</strong> jika masalah telah teratasi.</li>
+                            </ol>
+                        </div>
+                    </div>
+                     <div class="mt-8 text-center">
+                        <button class="btn btn-primary nav-button" data-view="form">
+                            Buat Laporan Sekarang
+                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ml-2"><path d="M12 5l7 7-7 7"/><path d="M5 12h14"/></svg>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderFormPage() {
+            return `
+                <div class="card p-6 sm:p-8">
+                    <h2 class="text-2xl font-bold mb-4">Formulir Laporan Masalah</h2>
+                    <p class="text-gray-600 mb-6">Silakan isi detail laporan Anda di bawah ini. Semua informasi akan dijaga kerahasiaannya.</p>
+                    <form id="report-form">
+                        <div class="space-y-4">
+                            <div id="identity-fields">
+                                <div>
+                                    <label for="name" class="block text-sm font-medium text-gray-700 mb-1">Nama Lengkap</label>
+                                    <input type="text" id="name" name="name" class="input-field" required>
+                                </div>
+                                <div>
+                                    <label for="studentClass" class="block text-sm font-medium text-gray-700 mb-1">Kelas</label>
+                                    <input type="text" id="studentClass" name="studentClass" class="input-field" placeholder="Contoh: XII IPA 1" required>
+                                </div>
+                            </div>
+                            <div>
+                                <label for="reportText" class="block text-sm font-medium text-gray-700 mb-1">Isi Laporan</label>
+                                <textarea id="reportText" name="reportText" rows="6" class="input-field" placeholder="Jelaskan masalah Anda secara detail..." required></textarea>
+                            </div>
+                            <div class="flex items-center">
+                                <input id="isAnonymous" name="isAnonymous" type="checkbox" class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                                <label for="isAnonymous" class="ml-2 block text-sm text-gray-900">Kirim sebagai Anonim (identitas Anda tidak akan terlihat)</label>
+                            </div>
+                        </div>
+                        <div class="mt-6">
+                            <button type="submit" class="btn btn-primary w-full sm:w-auto">Kirim Laporan</button>
+                        </div>
+                    </form>
+                </div>
+            `;
+        }
+        
+        function renderStatusPage() {
+            const filteredReports = allReports.filter(report => report.userId === currentUser.uid);
+            
+            let reportListHTML;
+            if (filteredReports.length === 0) {
+                reportListHTML = `<p class="text-center text-gray-500 py-8">Anda belum membuat laporan apapun. Klik "Buat Laporan" untuk memulai.</p>`;
+            } else {
+                 reportListHTML = filteredReports.map(report => `
+                    <div class="border-b last:border-b-0 p-4 hover:bg-gray-50 rounded-lg">
+                        <div class="flex justify-between items-start flex-wrap">
+                            <div class="flex-grow pr-4">
+                                <p class="font-semibold">${report.isAnonymous ? 'Laporan Anonim' : report.name}</p>
+                                <p class="text-sm text-gray-500">Kode: <span class="font-mono">${report.reportCode}</span></p>
+                                <p class="text-sm text-gray-700 mt-2 whitespace-pre-wrap">${report.reportText}</p>
+                            </div>
+                            <div class="text-right flex-shrink-0 ml-4 mt-2 sm:mt-0">
+                                ${getStatusBadge(report.status)}
+                                <p class="text-xs text-gray-400 mt-1">${formatTimestamp(report.createdAt)}</p>
+                            </div>
+                        </div>
+                        <div class="mt-4 pl-4 border-l-2 border-gray-200">
+                            <h4 class="font-semibold text-sm mb-2 text-gray-600">Riwayat Tanggapan:</h4>
+                            <div class="flex flex-col space-y-2">
+                                ${renderResponseThread(report.responses)}
+                            </div>
+                        </div>
+                    </div>
+                `).join('');
+            }
+
+            return `
+                <div class="card p-6 sm:p-8">
+                    <h2 class="text-2xl font-bold mb-4">Status Laporan Saya</h2>
+                    <p class="text-gray-600 mb-6">Berikut adalah daftar dan balasan dari laporan yang telah Anda kirimkan.</p>
+                    <div class="border rounded-lg divide-y">
+                        ${reportListHTML}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderAdminPage() {
+            let contentHTML;
+
+            if (state.selectedReportId) {
+                const report = allReports.find(r => r.id === state.selectedReportId);
+                contentHTML = renderAdminDetailView(report);
+            } else {
+                contentHTML = renderAdminListView();
+            }
+
+            return `
+                <div class="card p-6 sm:p-8">
+                    <div class="flex justify-between items-center mb-6">
+                        <div>
+                            <h2 class="text-2xl font-bold">Dasbor Admin Sekolah</h2>
+                            <p class="text-gray-600">Kelola dan tanggapi laporan yang masuk.</p>
+                        </div>
+                         <button id="admin-logout" class="btn bg-red-100 text-red-700 hover:bg-red-200 text-sm">Logout</button>
+                    </div>
+                    ${contentHTML}
+                </div>
+            `;
+        }
+        
+        function renderAdminListView() {
+            if (allReports.length === 0) {
+                return `<p class="text-center text-gray-500 py-8">Belum ada laporan yang masuk.</p>`;
+            }
+            
+            const reportList = allReports.map(report => `
+                <tr class="hover:bg-gray-50 cursor-pointer admin-report-item align-middle" data-id="${report.id}">
+                    <td class="p-3 text-sm text-gray-700">${report.isAnonymous ? `<span class="italic text-gray-500">Anonim</span>` : report.name}</td>
+                    <td class="p-3 text-sm text-gray-700">${report.isAnonymous ? '-' : report.studentClass}</td>
+                    <td class="p-3 text-sm text-gray-700 font-mono">${report.reportCode}</td>
+                    <td class="p-3 text-sm text-gray-700">${getStatusBadge(report.status)}</td>
+                    <td class="p-3 text-sm text-gray-500 text-right">${formatTimestamp(report.createdAt)}</td>
+                </tr>
+            `).join('');
+            
+            return `
+                <div class="overflow-x-auto border rounded-lg">
+                    <table class="w-full">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="p-3 text-sm font-semibold tracking-wide text-left">Pelapor</th>
+                                <th class="p-3 text-sm font-semibold tracking-wide text-left">Kelas</th>
+                                <th class="p-3 text-sm font-semibold tracking-wide text-left">Kode</th>
+                                <th class="p-3 text-sm font-semibold tracking-wide text-left">Status</th>
+                                <th class="p-3 text-sm font-semibold tracking-wide text-right">Tanggal</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-200">
+                            ${reportList}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+        }
+        
+        function renderAdminDetailView(report) {
+            if (!report) return `<p>Laporan tidak ditemukan. <a href="#" class="admin-back-button text-indigo-600">Kembali</a></p>`;
+
+            return `
+                <div>
+                    <button class="btn bg-gray-200 text-gray-800 mb-6 admin-back-button">&larr; Kembali ke Daftar Laporan</button>
+                    <div class="grid lg:grid-cols-3 gap-6">
+                        <div class="lg:col-span-2">
+                            <h3 class="text-xl font-bold mb-4">Detail Laporan</h3>
+                            <div class="space-y-4 p-4 border rounded-lg bg-gray-50">
+                                <div>
+                                    <p class="text-sm text-gray-500">Pelapor</p>
+                                    <p class="font-semibold">${report.name} (${report.isAnonymous ? 'Anonim' : 'Teridentifikasi'})</p>
+                                </div>
+                                ${!report.isAnonymous ? `<div><p class="text-sm text-gray-500">Kelas</p><p>${report.studentClass}</p></div>` : ''}
+                                <div>
+                                    <p class="text-sm text-gray-500">Kode Laporan</p>
+                                    <p class="font-mono">${report.reportCode}</p>
+                                </div>
+                                <div>
+                                    <p class="text-sm text-gray-500">Isi Laporan</p>
+                                    <p class="whitespace-pre-wrap">${report.reportText}</p>
+                                </div>
+                            </div>
+
+                            <h3 class="text-xl font-bold mt-6 mb-4">Tanggapan</h3>
+                            <div class="space-y-3 p-4 border rounded-lg h-64 overflow-y-auto response-container flex flex-col">
+                                ${renderResponseThread(report.responses)}
+                            </div>
+
+                            <form id="response-form" class="mt-4" data-reportid="${report.id}">
+                                <textarea name="responseText" class="input-field" rows="3" placeholder="Tulis balasan di sini..." required></textarea>
+                                <button type="submit" class="btn btn-primary mt-2">Kirim Balasan</button>
+                            </form>
+                        </div>
+                        <div>
+                             <h3 class="text-xl font-bold mb-4">Kelola Laporan</h3>
+                             <div class="p-4 border rounded-lg bg-gray-50 space-y-3 sticky top-6">
+                                 <p class="font-semibold">Status Saat Ini:</p>
+                                 <div class="flex items-center">${getStatusBadge(report.status)}</div>
+                                 <p class="font-semibold mt-4">Ubah Status:</p>
+                                 <div class="flex flex-col space-y-2">
+                                     <button class="btn bg-yellow-100 text-yellow-800 text-sm w-full justify-start status-update-button" data-status="Diproses" data-id="${report.id}">Tandai "Diproses"</button>
+                                     <button class="btn bg-green-100 text-green-800 text-sm w-full justify-start status-update-button" data-status="Ditanggapi" data-id="${report.id}">Tandai "Ditanggapi"</button>
+                                     <button class="btn bg-gray-200 text-gray-800 text-sm w-full justify-start status-update-button" data-status="Selesai" data-id="${report.id}">Tandai "Selesai"</button>
+                                 </div>
+                             </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        
+        /**
+         * Improvement: Enhanced chat bubble UI for better readability.
+         * School responses are aligned to the right.
+         */
+        function renderResponseThread(responses) {
+            if (!responses || responses.length === 0) {
+                return `<p class="text-sm text-gray-500 italic px-2">Belum ada tanggapan dari sekolah.</p>`;
+            }
+            return responses.map(res => {
+                const isSchool = res.sender === 'Pihak Sekolah';
+                const bubbleClass = isSchool 
+                    ? 'bg-indigo-100 text-indigo-900 self-end' 
+                    : 'bg-gray-100 self-start';
+                return `
+                    <div class="chat-bubble ${bubbleClass} p-3 rounded-lg max-w-[85%] sm:max-w-[75%]">
+                        <p class="font-bold text-sm">${res.sender}</p>
+                        <p class="text-sm whitespace-pre-wrap">${res.text}</p>
+                        <p class="text-xs text-gray-500 mt-1 text-right">${formatTimestamp(res.timestamp)}</p>
+                    </div>
+                `;
+            }).join('');
+        }
+        
+        // --- UTILITY FUNCTIONS ---
+        function generateReportCode() {
+            const adjectives = ["Cepat", "Tepat", "Akurat", "Jitu", "Pasti", "Kritis", "Penting"];
+            const nouns = ["Elang", "Harimau", "Garuda", "Banteng", "Merpati", "Angsa"];
+            const randomAdj = adjectives[Math.floor(Math.random() * adjectives.length)];
+            const randomNoun = nouns[Math.floor(Math.random() * nouns.length)];
+            const randomNumber = Math.floor(100 + Math.random() * 900);
+            return `${randomAdj}-${randomNoun}-${randomNumber}`;
+        }
+        
+        function showSuccessMessage(message) {
+            const alertBox = document.createElement('div');
+            alertBox.className = 'fixed bottom-5 right-5 bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded-lg shadow-lg z-50';
+            alertBox.innerHTML = `<span class="block sm:inline">${message}</span>`;
+            document.body.appendChild(alertBox);
+            setTimeout(() => {
+                alertBox.style.transition = 'opacity 0.5s ease';
+                alertBox.style.opacity = '0';
+                setTimeout(() => alertBox.remove(), 500);
+            }, 5000);
+        }
+
+        function showErrorMessage(message) {
+            const alertBox = document.createElement('div');
+            alertBox.className = 'fixed bottom-5 right-5 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg shadow-lg z-50';
+            alertBox.innerHTML = `<span class="block sm:inline">${message}</span>`;
+            document.body.appendChild(alertBox);
+            setTimeout(() => {
+                 alertBox.style.transition = 'opacity 0.5s ease';
+                alertBox.style.opacity = '0';
+                setTimeout(() => alertBox.remove(), 500);
+            }, 5000);
+        }
+
+        function renderError(message) {
+            state.currentView = 'error';
+            appContent.innerHTML = `<div class="card p-8 text-center"><p class="text-red-600 font-semibold">${message}</p></div>`;
+        }
+
+        function handleAdminLogin(e) {
+            e.preventDefault();
+            const password = e.target.elements['admin-password'].value;
+            // IMPORTANT: In a real-world application, never hardcode passwords. 
+            // This should be replaced with a secure authentication system.
+            const ADMIN_PASSWORD = 'sekolah123'; 
+
+            if (password === ADMIN_PASSWORD) {
+                state.isAdminAuthenticated = true;
+                navigate('admin');
+            } else {
+                showErrorMessage('Kata sandi salah. Silakan coba lagi.');
+            }
+        }
+        
+        function handleAdminLogout() {
+            state.isAdminAuthenticated = false;
+            navigate('home');
+        }
+
+        // --- EVENT LISTENERS ---
+        function addEventListeners() {
+            // Navigation
+            document.querySelectorAll('.nav-button, #nav-home, #nav-form, #nav-status, #nav-admin').forEach(btn => {
+                btn.addEventListener('click', (e) => navigate(e.currentTarget.id.split('-')[1] || e.currentTarget.dataset.view));
+            });
+
+            // Form submission
+            const reportForm = document.getElementById('report-form');
+            if (reportForm) reportForm.addEventListener('submit', submitReport);
+
+            const responseForm = document.getElementById('response-form');
+            if (responseForm) responseForm.addEventListener('submit', submitResponse);
+
+            // Admin forms & buttons
+            const adminLoginForm = document.getElementById('admin-login-form');
+            if (adminLoginForm) adminLoginForm.addEventListener('submit', handleAdminLogin);
+            
+            const adminLogoutButton = document.getElementById('admin-logout');
+            if(adminLogoutButton) adminLogoutButton.addEventListener('click', handleAdminLogout);
+
+            // Anonymous checkbox logic
+            const isAnonymousCheckbox = document.getElementById('isAnonymous');
+            if (isAnonymousCheckbox) {
+                isAnonymousCheckbox.addEventListener('change', (e) => {
+                    const identityFields = document.getElementById('identity-fields');
+                    const required = !e.target.checked;
+                    identityFields.style.display = required ? 'block' : 'none';
+                    document.getElementById('name').required = required;
+                    document.getElementById('studentClass').required = required;
+                });
+            }
+            
+            // Admin view item click
+            document.querySelectorAll('.admin-report-item').forEach(item => {
+                item.addEventListener('click', e => {
+                    state.selectedReportId = e.currentTarget.dataset.id;
+                    render();
+                });
+            });
+
+            // Admin back button
+            const adminBackButton = document.querySelector('.admin-back-button');
+            if (adminBackButton) {
+                adminBackButton.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    state.selectedReportId = null;
+                    render();
+                });
+            }
+            
+            // Status update buttons
+            document.querySelectorAll('.status-update-button').forEach(button => {
+                button.addEventListener('click', (e) => {
+                    const reportId = e.currentTarget.dataset.id;
+                    const newStatus = e.currentTarget.dataset.status;
+                    updateReportStatus(reportId, newStatus);
+                });
+            });
+        }
+
+        // --- APP START ---
+        document.addEventListener('DOMContentLoaded', () => {
+            initializeFirebase();
+            // Initial render call shows the loader
+        });
+
+    </script>
+</body>
+</html>
